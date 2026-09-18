@@ -613,6 +613,88 @@ class Matern32(Kernel):
                 self._K = _K
             return _K
 
+    def params_gradient(self) -> List[Callable]:
+        """Returns the gradient of the kernel in the direction of the parameters.
+        Currently no implementation for the gradient when having derivative constraints.
+
+        Returns
+        -------
+        grad    : list of the gradient in the directions [variance, lengthscale1, lengthscale2, ...]
+        """
+        def empy(x, y): None
+        grad = [empy for _ in range(self.dim)]
+        grad[0] = lambda x, y: 2 / self.variance * self.make(x, y)
+        for i in range(self.dim - 1):
+            grad[i + 1] = lambda x, y, i=i: 3 * self.variance**2 * np.exp(
+                -np.sqrt(3 * self._sqdist(x / self.lengthscale, y / self.lengthscale))
+                ) * (
+                np.sum(make_column_vector(x[:, i])**2, 1)[:, None]
+                + np.sum(make_column_vector(y[:, i])**2, 1)
+                - 2 * make_column_vector(x[:, i]) @ make_row_vector(y[:, i])
+                ) / self.lengthscale[i]**3
+        return grad
+
+    def dK_dx(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """Derivative of the kernel with respect to the FIRST argument
+
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        _x = x / self.lengthscale
+        _y = y / self.lengthscale
+        dist = np.sqrt(3 * self._sqdist(_x, _y))
+        return -3 * self.variance**2 * np.exp(-dist) * \
+            (_x / self.lengthscale - (_y / self.lengthscale).T)
+
+    def dK_dy(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """Derivative of the kernel with respect to the SECOND argument
+
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        return -1 * self.dK_dx(x, y)
+
+    def d2K_dxdy(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """
+        Derivative of the kernel with respect to both arguments
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        _x = x / self.lengthscale
+        _y = y / self.lengthscale
+        dist = np.sqrt(3 * self._sqdist(_x, _y))
+        return 3 * self.variance**2 * (1 - dist) * np.exp(-dist) / self.lengthscale[0]**2
+
     def set_params(
             self,
             params: List
@@ -674,6 +756,91 @@ class Matern52(Kernel):
                 self._y = y
                 self._K = _K
             return _K
+
+    def params_gradient(self) -> List[Callable]:
+        """Returns the gradient of the kernel in the direction of the parameters.
+        Currently no implementation for the gradient when having derivative constraints.
+
+        Returns
+        -------
+        grad    : list of the gradient in the directions [variance, lengthscale1, lengthscale2, ...]
+        """
+        def empy(x, y): None
+        grad = [empy for _ in range(self.dim)]
+        grad[0] = lambda x, y: 2 / self.variance * self.make(x, y)
+        for i in range(self.dim - 1):
+            grad[i + 1] = lambda x, y, i=i: (5. / 3.) * self.variance**2 * (
+                1 + np.sqrt(5 * self._sqdist(x / self.lengthscale, y / self.lengthscale))
+                ) * np.exp(
+                -np.sqrt(5 * self._sqdist(x / self.lengthscale, y / self.lengthscale))
+                ) * (
+                np.sum(make_column_vector(x[:, i])**2, 1)[:, None]
+                + np.sum(make_column_vector(y[:, i])**2, 1)
+                - 2 * make_column_vector(x[:, i]) @ make_row_vector(y[:, i])
+                ) / self.lengthscale[i]**3
+        return grad
+
+    def dK_dx(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """Derivative of the kernel with respect to the FIRST argument
+
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        _x = x / self.lengthscale
+        _y = y / self.lengthscale
+        dist = np.sqrt(5 * self._sqdist(_x, _y))
+        return -(5. / 3.) * self.variance**2 * (1 + dist) * np.exp(-dist) * \
+            (_x / self.lengthscale - (_y / self.lengthscale).T)
+
+    def dK_dy(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """Derivative of the kernel with respect to the SECOND argument
+
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        return -1 * self.dK_dx(x, y)
+
+    def d2K_dxdy(
+            self,
+            x: np.ndarray,
+            y: np.ndarray
+            ) -> np.ndarray:
+        """
+        Derivative of the kernel with respect to both arguments
+        Parameters
+        ----------
+        x   : first argument of the kernel, numpy array
+        y   : second argument of the kernel, numpy array
+
+        Returns
+        -------
+        Matrix of the kernel derivative, numpy array
+        """
+        _x = x / self.lengthscale
+        _y = y / self.lengthscale
+        dist = np.sqrt(5 * self._sqdist(_x, _y))
+        return (5. / 3.) * self.variance**2 * (1 + dist - dist**2) * np.exp(-dist) \
+            / self.lengthscale[0]**2
 
     def set_params(
             self,
