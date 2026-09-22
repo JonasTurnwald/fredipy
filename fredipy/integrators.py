@@ -517,7 +517,13 @@ class GaussLegendre_1D_log_UVtail(GaussLegendre_1D_log):
         K(ω, ω') = [θ_uv(ω) f_uv(ω)] · f_uv(ω')            (*)
 
     This is the *only* assumption made here; it holds up to
-    ``O(exp(-(w_uv - mu_uv)/l_uv))``.
+    ``O(exp(-(w_uv - mu_uv)/l_uv))`` under ``AsymptoticKernel``'s default ``blend="logistic"``.
+    Under ``blend="hill"`` (docs/rewrite_plan.md section 4, "selectable Hill blend") theta_uv
+    itself is the one *rising* weight this bound depends on, and it saturates as a power law
+    instead, ``O((mu_uv/w_uv)**(1/l_uv))`` -- a slower asymptotic order, but still utterly
+    negligible at the ``w_uv >> mu_uv`` separations this repo actually uses (e.g. gluon:
+    ``mu_uv ~ 1``, ``w_uv ~ 1e5``, ``1/l_uv ~ 5`` gives ``~1e-25``), so no change to this
+    integrator or its callers was needed for the Hill blend.
 
     **General two-constraint correction.**  Splitting each of the two integrals
     of a covariance block at w_uv into bulk (w_min, w_uv) and tail (w_uv, ∞) and
