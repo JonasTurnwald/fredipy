@@ -276,8 +276,9 @@ class AsymptoticKernel(Kernel):
         transition weight is ``softtheta``, a logistic in x itself. "hill" switches only the two
         *rising* weights -- the base-kernel weight above mu_ir, the UV-branch weight above mu_uv --
         to ``hill_softtheta``, a logistic in ln(x); the two *falling* weights (the IR-branch weight,
-        the base-kernel weight below mu_uv) are left as softtheta in both modes, so every large-x
-        cutoff stays exponential regardless of blend (docs/rewrite_plan.md section 4, "Taken
+        the base-kernel weight below mu_uv) stay softtheta in both modes, so every large-x cutoff
+        stays exponential regardless of blend -- under "hill" with the slope-matched linear width
+        l*mu, so l is the width in ln(x) on both sides of a transition (docs/rewrite_plan.md section 4, "Taken
         2026-09-22 (gluon coworking ... selectable Hill blend)"). "logistic" is bit-identical to
         the kernel's pre-blend-selector behaviour.
     """
@@ -319,11 +320,29 @@ class AsymptoticKernel(Kernel):
         strictly-positive sign is exactly one of the two *rising* weights (self.uv when the UV
         branch is on is always +1; -self.ir when the IR branch is on is always +1 since self.ir is
         always -1) -- see the class docstring and the params_gradient docstring below for the
-        region bookkeeping. sign <= 0 (falling weight, or the branch absent) always stays softtheta.
+        region bookkeeping. sign <= 0 (falling weight, or the branch absent) always stays softtheta;
+        under ``blend == "hill"`` a falling weight (sign < 0) uses the linear width ``l0*mu0``, which
+        gives it the same slope at mu0 as the Hill rise, so l0 is the width in ln(x) on both sides
+        (docs/rewrite_plan.md section 4, "Correction decided ... slope-matched falling width").
         """
         if self.blend == "hill" and sign > 0:
             return hill_softtheta(x, mu0, l0, sign)
+        if self.blend == "hill" and sign < 0:
+            return softtheta(x, mu0, l0 * mu0, sign)
         return softtheta(x, mu0, l0, sign)
+
+    def _falling_mu_factor(self, x1: np.ndarray, mu0: float, l0: float) -> np.ndarray | float:
+        """``c`` with ``dF/dmu0 = c * F * (1-F)`` for a falling weight F: ``1/l0`` under "logistic"
+        (t = (x-mu0)/l0); ``x/(l0*mu0**2)`` under "hill", where F uses width l0*mu0 so
+        t = (x-mu0)/(l0*mu0) and mu0 also enters through the width."""
+        if self.blend == "hill":
+            return x1 / (l0 * mu0**2)
+        return 1.0 / l0
+
+    def _falling_l_width(self, mu0: float, l0: float) -> float:
+        """``w`` with ``dF/dl0 = ((x-mu0)/(l0*w)) * F * (1-F)`` for a falling weight F: ``l0`` under
+        "logistic", ``l0*mu0`` (the falling weight's own linear width) under "hill"."""
+        return l0 * mu0 if self.blend == "hill" else l0
 
     def _empty_cache(self) -> None:
         """Clear this kernel's cache and propagate to the inner kernel."""
@@ -468,7 +487,11 @@ class AsymptoticKernel(Kernel):
         ----------
         Every transition weight below is evaluated through ``self._theta``, which dispatches to
         ``hill_softtheta`` only for the two *rising* weights (sign > 0) when ``blend == "hill"``;
-        every *falling* weight (sign <= 0) is always ``softtheta``, regardless of blend
+        every *falling* weight (sign <= 0) is always ``softtheta``, regardless of blend, but under
+        "hill" with the linear width ``l*mu`` (slope-matched to the Hill rise), so its logit is
+        ``t = (x-mu)/(l*mu)``: ``dF/dmu = (x/(l*mu^2))*F*(1-F)`` and
+        ``dF/dl = ((x-mu)/(l^2*mu))*F*(1-F)`` (``_falling_mu_factor`` / ``_falling_l_width``); the
+        formulas below are written for "logistic" and carry these two replacements under "hill"
         (docs/rewrite_plan.md section 4, "Taken 2026-09-22 ... selectable Hill blend"). With
             R_uv(x) = self._theta(x, mu_uv, l_uv,  uv)   (rising UV-branch weight; hill-eligible)
             F_uv(x) = self._theta(x, mu_uv, l_uv, -uv)   (falling base-kernel weight; always softtheta)
@@ -538,6 +561,10 @@ class AsymptoticKernel(Kernel):
                 C = R_x * R_y * f_x * f_y
                 # Rising weight's own dt/dmu normalization: -1/l (logistic) or -1/(l*mu) (hill).
                 l_eff = self.l_uv * self.mu_uv if self.blend == "hill" else self.l_uv
+                if self.blend == "hill":  # Falling weight's width l*mu also depends on mu_uv.
+                    return B * (self._falling_mu_factor(x1, self.mu_uv, self.l_uv) * (1.0 - F_x)
+                                + self._falling_mu_factor(y1, self.mu_uv, self.l_uv) * (1.0 - F_y)) \
+                        - (1.0 / l_eff) * C * ((1.0 - R_x) + (1.0 - R_y))
                 return (1.0 / self.l_uv) * B * ((1.0 - F_x) + (1.0 - F_y)) \
                     - (1.0 / l_eff) * C * ((1.0 - R_x) + (1.0 - R_y))
 
@@ -559,6 +586,10 @@ class AsymptoticKernel(Kernel):
                 C = R_x * R_y * f_x * f_y
                 tR_x = self._rising_l_term(x1, self.mu_uv, self.l_uv, self.uv)  # t_R*(1-R), x=0-safe
                 tR_y = self._rising_l_term(y1, self.mu_uv, self.l_uv, self.uv)
+                if self.blend == "hill":  # Falling weight's linear width is l_uv*mu_uv.
+                    w_fall = self._falling_l_width(self.mu_uv, self.l_uv)
+                    return (1.0 / (self.l_uv * w_fall)) * B * (dx * (1.0 - F_x) + dy * (1.0 - F_y)) \
+                        - (1.0 / self.l_uv) * C * (tR_x + tR_y)
                 return (1.0 / self.l_uv**2) * B * (dx * (1.0 - F_x) + dy * (1.0 - F_y)) \
                     - (1.0 / self.l_uv) * C * (tR_x + tR_y)
 
@@ -581,6 +612,10 @@ class AsymptoticKernel(Kernel):
                 A = F_x * F_y * f_x * f_y
                 B = R_x * R_y * K_rbf * sm_x * sm_y
                 l_eff = self.l_ir * self.mu_ir if self.blend == "hill" else self.l_ir
+                if self.blend == "hill":  # Falling weight's width l*mu also depends on mu_ir.
+                    return A * (self._falling_mu_factor(x1, self.mu_ir, self.l_ir) * (1.0 - F_x)
+                                + self._falling_mu_factor(y1, self.mu_ir, self.l_ir) * (1.0 - F_y)) \
+                        - (1.0 / l_eff) * B * ((1.0 - R_x) + (1.0 - R_y))
                 return (1.0 / self.l_ir) * A * ((1.0 - F_x) + (1.0 - F_y)) \
                     - (1.0 / l_eff) * B * ((1.0 - R_x) + (1.0 - R_y))
 
@@ -602,6 +637,10 @@ class AsymptoticKernel(Kernel):
                 B = R_x * R_y * K_rbf * sm_x * sm_y
                 tR_x = self._rising_l_term(x1, self.mu_ir, self.l_ir, -self.ir)  # t_R*(1-R), x=0-safe
                 tR_y = self._rising_l_term(y1, self.mu_ir, self.l_ir, -self.ir)
+                if self.blend == "hill":  # Falling weight's linear width is l_ir*mu_ir.
+                    w_fall = self._falling_l_width(self.mu_ir, self.l_ir)
+                    return (1.0 / (self.l_ir * w_fall)) * A * (dx * (1.0 - F_x) + dy * (1.0 - F_y)) \
+                        - (1.0 / self.l_ir) * B * (tR_x + tR_y)
                 return (1.0 / self.l_ir**2) * A * (dx * (1.0 - F_x) + dy * (1.0 - F_y)) \
                     - (1.0 / self.l_ir) * B * (tR_x + tR_y)
 

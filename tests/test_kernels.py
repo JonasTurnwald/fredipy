@@ -630,10 +630,12 @@ def test_asymptotic_kernel_hill_mode_base_kernel_term_vanishes_at_zero() -> None
     K_hill = build("hill").make(x0, x0, cache=False).item()
     K_logistic = build("logistic").make(x0, x0, cache=False).item()
 
-    F_ir_0 = softtheta(np.array([0.0]), mu_ir, l_ir, -1).item()  # A term's own weight at w=0
+    F_ir_0 = softtheta(np.array([0.0]), mu_ir, l_ir, -1).item()  # A term's own weight at w=0 (logistic)
     A_0 = F_ir_0 ** 2  # ir_asymptotics(0)**2 == 1
+    # Under hill the falling IR-branch weight is softtheta with the slope-matched width l*mu.
+    A_0_hill = softtheta(np.array([0.0]), mu_ir, l_ir * mu_ir, -1).item() ** 2
     R_ir_logistic_0 = softtheta(np.array([0.0]), mu_ir, l_ir, 1).item()
     B_logistic_0 = R_ir_logistic_0 ** 2 * variance ** 2  # base kernel value at (0,0) is variance**2
 
-    assert K_hill == pytest.approx(A_0, abs=1e-12)                     # B term exactly zero under hill
+    assert K_hill == pytest.approx(A_0_hill, abs=1e-12)                # B term exactly zero under hill
     assert K_logistic == pytest.approx(A_0 + B_logistic_0, rel=1e-10)  # B term the nonzero floor
